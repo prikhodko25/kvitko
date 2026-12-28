@@ -1,6 +1,5 @@
 using MySqlConnector;
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -132,7 +131,6 @@ app.MapGet("/api/products", async (IConfiguration config) =>
             products.Add(new
             {
                 product_id = reader.GetInt32("product_id"),
-
                 name = reader.GetString("name"),
 
                 description = reader.IsDBNull(
@@ -141,9 +139,7 @@ app.MapGet("/api/products", async (IConfiguration config) =>
                     : reader.GetString("description"),
 
                 price = reader.GetDecimal("price"),
-
                 quantity = reader.GetInt32("quantity"),
-
                 is_available = reader.GetBoolean("is_available")
             });
         }
@@ -174,6 +170,31 @@ app.MapPost("/api/register", async (
         request.Email?.Trim().ToLowerInvariant() ?? "";
 
     var password = request.Password ?? "";
+    var userType = request.UserType?.Trim().ToLowerInvariant() ?? "client";
+    var allowedAdminEmail = config["Admin:Email"]?.Trim();
+
+    if (userType != "client" && userType != "admin")
+    {
+        return Results.BadRequest("Оберіть тип облікового запису.");
+    }
+
+    if (userType == "admin" &&
+        (string.IsNullOrWhiteSpace(allowedAdminEmail) ||
+         !string.Equals(email, allowedAdminEmail, StringComparison.OrdinalIgnoreCase)))
+    {
+        return Results.Json(
+            new { message = "Реєстрація адміністратора доступна лише з дозволеною адресою електронної пошти." },
+            statusCode: StatusCodes.Status403Forbidden);
+    }
+
+    if (userType == "client" &&
+        !string.IsNullOrWhiteSpace(allowedAdminEmail) &&
+        string.Equals(email, allowedAdminEmail, StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.Json(
+            new { message = "Ця адреса призначена для адміністратора. Оберіть тип облікового запису «Адміністратор»." },
+            statusCode: StatusCodes.Status403Forbidden);
+    }
 
     if (first.Length is < 1 or > 100 ||
         last.Length is < 1 or > 100 ||
@@ -218,11 +239,22 @@ app.MapPost("/api/register", async (
 
         command.Parameters.AddWithValue(
             "@hash",
-            HashPassword(password));
+            PasswordHelper.HashPassword(password));
 
         await command.ExecuteNonQueryAsync();
 
         var userId = command.LastInsertedId;
+
+        if (userType == "admin")
+        {
+            await SignInAdmin(http, userId, email);
+
+            return Results.Ok(new
+            {
+                isAdmin = true,
+                email
+            });
+        }
 
         await SignInUser(
             http,
@@ -233,6 +265,7 @@ app.MapPost("/api/register", async (
 
         return Results.Ok(new
         {
+            isAdmin = false,
             user_id = userId,
             first_name = first,
             last_name = last,
@@ -261,15 +294,18 @@ app.MapPost("/api/login", async (
     IConfiguration config,
     HttpContext http) =>
 {
-    var email =
-        request.Email?.Trim().ToLowerInvariant() ?? "";
-
+    var email = request.Email?.Trim().ToLowerInvariant() ?? "";
     var password = request.Password ?? "";
+    var userType = request.UserType?.Trim().ToLowerInvariant() ?? "";
 
     if (email.Length == 0 || password.Length == 0)
     {
-        return Results.BadRequest(
-            "Введите почту и пароль.");
+        return Results.BadRequest(new { message = "Введіть пошту та пароль." });
+    }
+
+    if (userType != "client" && userType != "admin")
+    {
+        return Results.BadRequest(new { message = "Оберіть тип облікового запису." });
     }
 
     try
@@ -280,12 +316,7 @@ app.MapPost("/api/login", async (
         await connection.OpenAsync();
 
         await using var command = new MySqlCommand(
-            @"SELECT
-                user_id,
-                first_name,
-                last_name,
-                email,
-                password_hash
+            @"SELECT user_id, first_name, last_name, email, password_hash
               FROM Users
               WHERE email = @email
               LIMIT 1",
@@ -293,49 +324,66 @@ app.MapPost("/api/login", async (
 
         command.Parameters.AddWithValue("@email", email);
 
-        await using var reader =
-            await command.ExecuteReaderAsync();
+        await using var reader = await command.ExecuteReaderAsync();
 
         if (!await reader.ReadAsync())
         {
             return Results.Json(
-                new
-                {
-                    message = "Неверная почта или пароль."
-                },
-                statusCode: 401);
+                new { message = "Неправильна пошта або пароль." },
+                statusCode: StatusCodes.Status401Unauthorized);
         }
 
         var userId = reader.GetInt64("user_id");
-
         var first = reader.GetString("first_name");
         var last = reader.GetString("last_name");
-
         var savedEmail = reader.GetString("email");
-
         var hash = reader.GetString("password_hash");
 
-        if (!VerifyPassword(password, hash))
+        if (!PasswordHelper.VerifyPassword(password, hash))
         {
             return Results.Json(
-                new
-                {
-                    message = "Неверная почта или пароль."
-                },
-                statusCode: 401);
+                new { message = "Неправильна пошта або пароль." },
+                statusCode: StatusCodes.Status401Unauthorized);
         }
 
         await reader.CloseAsync();
 
-        await SignInUser(
-            http,
-            userId,
-            first,
-            last,
-            savedEmail);
+        var allowedAdminEmail = config["Admin:Email"]?.Trim();
+
+        var isAdminAccount =
+            !string.IsNullOrWhiteSpace(allowedAdminEmail) &&
+            string.Equals(savedEmail, allowedAdminEmail, StringComparison.OrdinalIgnoreCase);
+
+        if (userType == "admin")
+        {
+            if (!isAdminAccount)
+            {
+                return Results.Json(
+                    new { message = "Цей обліковий запис зареєстрований як клієнт. Оберіть тип «Клієнт»." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            await SignInAdmin(http, userId, savedEmail);
+
+            return Results.Ok(new
+            {
+                isAdmin = true,
+                email = savedEmail
+            });
+        }
+
+        if (isAdminAccount)
+        {
+            return Results.Json(
+                new { message = "Цей обліковий запис зареєстрований як адміністратор. Оберіть тип «Адміністратор»." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        await SignInUser(http, userId, first, last, savedEmail);
 
         return Results.Ok(new
         {
+            isAdmin = false,
             user_id = userId,
             first_name = first,
             last_name = last,
@@ -345,8 +393,7 @@ app.MapPost("/api/login", async (
     catch (Exception ex) when (
         ex is MySqlException or InvalidOperationException)
     {
-        return Results.Problem(
-            "Ошибка входа в аккаунт.");
+        return Results.Problem("Помилка входу в обліковий запис.");
     }
 });
 
@@ -480,7 +527,6 @@ app.MapPost("/api/orders", async (
     IConfiguration config,
     ClaimsPrincipal user) =>
 {
-    // Проверка имени и телефона
     if (string.IsNullOrWhiteSpace(order.CustomerName) ||
         string.IsNullOrWhiteSpace(order.Phone))
     {
@@ -497,7 +543,6 @@ app.MapPost("/api/orders", async (
             "Одно из полей превышает допустимую длину.");
     }
 
-    // Проверка корзины
     if (order.Items == null || order.Items.Count == 0)
     {
         return Results.BadRequest("Корзина пустая.");
@@ -512,7 +557,6 @@ app.MapPost("/api/orders", async (
             "Некорректные данные товаров.");
     }
 
-    // Проверка доставки
     if (order.DeliveryMethod != "Доставка" &&
         order.DeliveryMethod != "Самовивіз")
     {
@@ -527,7 +571,6 @@ app.MapPost("/api/orders", async (
             "Укажите адрес доставки.");
     }
 
-    // Проверка оплаты
     if (order.PaymentMethod != "Готівка" &&
         order.PaymentMethod != "Картка" &&
         order.PaymentMethod != "Онлайн")
@@ -560,7 +603,6 @@ app.MapPost("/api/orders", async (
             var items =
                 new List<(int Id, int Qty, decimal Price)>();
 
-            // Проверяем товары и остатки
             foreach (var item in order.Items
                 .OrderBy(x => x.ProductId))
             {
@@ -593,7 +635,6 @@ app.MapPost("/api/orders", async (
                 }
 
                 var price = reader.GetDecimal("price");
-
                 var stock = reader.GetInt32("quantity");
 
                 var available =
@@ -618,7 +659,6 @@ app.MapPost("/api/orders", async (
                 ));
             }
 
-            // Сохраняем контактные данные покупателя
             await using var customerCmd = new MySqlCommand(
                 @"INSERT INTO Customers
                     (
@@ -653,7 +693,6 @@ app.MapPost("/api/orders", async (
 
             var customerId = customerCmd.LastInsertedId;
 
-            // Сохраняем заказ
             await using var orderCmd = new MySqlCommand(
                 @"INSERT INTO Orders
                     (
@@ -716,7 +755,6 @@ app.MapPost("/api/orders", async (
 
             var orderId = orderCmd.LastInsertedId;
 
-            // Сохраняем товары заказа
             foreach (var item in items)
             {
                 await using var itemCmd = new MySqlCommand(
@@ -754,9 +792,6 @@ app.MapPost("/api/orders", async (
                     item.Price);
 
                 await itemCmd.ExecuteNonQueryAsync();
-
-                // Остатки обновляет триггер MySQL.
-                // Дополнительный UPDATE Products здесь не нужен.
             }
 
             await transaction.CommitAsync();
@@ -787,13 +822,223 @@ app.MapPost("/api/orders", async (
 }).RequireAuthorization();
 
 // =====================================================
-// 10. ЗАПУСК СЕРВЕРА
+// 10. АДМІНІСТРАТИВНА ЧАСТИНА
+// =====================================================
+
+// Перевірка поточної сесії адміністратора
+app.MapGet("/api/admin/me", (ClaimsPrincipal user) =>
+{
+    return Results.Ok(new
+    {
+        email = user.FindFirstValue(ClaimTypes.Email),
+        role = user.FindFirstValue(ClaimTypes.Role)
+    });
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// Перегляд зареєстрованих клієнтів
+app.MapGet("/api/admin/customers", async (IConfiguration config) =>
+{
+    try
+    {
+        var customers = new List<object>();
+        var adminEmail = config["Admin:Email"]?.Trim() ?? "";
+
+        await using var connection =
+            new MySqlConnection(GetConnectionString(config));
+
+        await connection.OpenAsync();
+
+        await using var command = new MySqlCommand(
+            @"SELECT user_id, first_name, last_name, email
+              FROM Users
+              WHERE LOWER(email) <> LOWER(@adminEmail)
+              ORDER BY first_name, last_name",
+            connection);
+
+        command.Parameters.AddWithValue("@adminEmail", adminEmail);
+
+        await using var reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            customers.Add(new
+            {
+                user_id = reader.GetInt64("user_id"),
+                first_name = reader.GetString("first_name"),
+                last_name = reader.GetString("last_name"),
+                email = reader.GetString("email")
+            });
+        }
+
+        return Results.Ok(customers);
+    }
+    catch (MySqlException)
+    {
+        return Results.Problem("Помилка отримання списку клієнтів.");
+    }
+
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// Перегляд усіх замовлень
+app.MapGet("/api/admin/orders", async (IConfiguration config) =>
+{
+    try
+    {
+        var orders = new List<object>();
+
+        await using var connection =
+            new MySqlConnection(GetConnectionString(config));
+
+        await connection.OpenAsync();
+
+        await using var command = new MySqlCommand(
+            @"SELECT
+                o.order_id,
+                o.order_date,
+                o.status,
+                o.total_amount,
+                o.delivery_method,
+                o.delivery_address,
+                o.delivery_datetime,
+                o.payment_method,
+                c.name AS customer_name,
+                c.phone,
+                c.email
+              FROM Orders o
+              LEFT JOIN Customers c
+                ON c.customer_id = o.customer_id
+              ORDER BY o.order_id DESC",
+            connection);
+
+        await using var reader =
+            await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            orders.Add(new
+            {
+                order_id = reader.GetInt32("order_id"),
+
+                order_date = reader.IsDBNull(reader.GetOrdinal("order_date"))
+                    ? (DateTime?)null
+                    : reader.GetDateTime("order_date"),
+
+                status = reader.GetString("status"),
+                total_amount = reader.GetDecimal("total_amount"),
+                delivery_method = reader.GetString("delivery_method"),
+
+                delivery_address = reader.IsDBNull(reader.GetOrdinal("delivery_address"))
+                    ? null
+                    : reader.GetString("delivery_address"),
+
+                delivery_datetime = reader.IsDBNull(reader.GetOrdinal("delivery_datetime"))
+                    ? (DateTime?)null
+                    : reader.GetDateTime("delivery_datetime"),
+
+                payment_method = reader.GetString("payment_method"),
+
+                customer_name = reader.IsDBNull(reader.GetOrdinal("customer_name"))
+                    ? ""
+                    : reader.GetString("customer_name"),
+
+                phone = reader.IsDBNull(reader.GetOrdinal("phone"))
+                    ? ""
+                    : reader.GetString("phone"),
+
+                email = reader.IsDBNull(reader.GetOrdinal("email"))
+                    ? ""
+                    : reader.GetString("email")
+            });
+        }
+
+        return Results.Ok(orders);
+    }
+    catch (MySqlException)
+    {
+        return Results.Problem(
+            "Помилка отримання замовлень. Перевірте структуру таблиць Orders і Customers.");
+    }
+
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// Зміна статусу замовлення
+app.MapPut("/api/admin/orders/{id:int}/status", async (
+    int id,
+    AdminStatusRequest request,
+    IConfiguration config) =>
+{
+    var allowedStatuses = new[]
+    {
+        "Нове",
+        "Підтверджене",
+        "В обробці",
+        "Готове",
+        "Виконане",
+        "Скасоване"
+    };
+
+    if (string.IsNullOrWhiteSpace(request.Status) ||
+        !allowedStatuses.Contains(request.Status))
+    {
+        return Results.BadRequest("Невідомий статус замовлення.");
+    }
+
+    try
+    {
+        await using var connection =
+            new MySqlConnection(GetConnectionString(config));
+
+        await connection.OpenAsync();
+
+        await using var command = new MySqlCommand(
+            @"UPDATE Orders
+              SET status = @status
+              WHERE order_id = @id",
+            connection);
+
+        command.Parameters.AddWithValue("@status", request.Status);
+        command.Parameters.AddWithValue("@id", id);
+
+        var affected = await command.ExecuteNonQueryAsync();
+
+        if (affected == 0)
+        {
+            await using var checkCommand = new MySqlCommand(
+                "SELECT COUNT(*) FROM Orders WHERE order_id = @id",
+                connection);
+
+            checkCommand.Parameters.AddWithValue("@id", id);
+
+            var exists = Convert.ToInt32(
+                await checkCommand.ExecuteScalarAsync());
+
+            if (exists == 0)
+            {
+                return Results.NotFound("Замовлення не знайдено.");
+            }
+        }
+
+        return Results.Ok(new
+        {
+            message = "Статус замовлення змінено.",
+            status = request.Status
+        });
+    }
+    catch (MySqlException)
+    {
+        return Results.Problem("Помилка зміни статусу замовлення.");
+    }
+
+}).RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+// =====================================================
+// 11. ЗАПУСК СЕРВЕРА
 // =====================================================
 
 app.Run();
 
 // =====================================================
-// 11. ПОДКЛЮЧЕНИЕ К MYSQL
+// 12. ПОДКЛЮЧЕНИЕ К MYSQL
 // =====================================================
 
 static string GetConnectionString(IConfiguration config)
@@ -804,84 +1049,7 @@ static string GetConnectionString(IConfiguration config)
 }
 
 // =====================================================
-// 12. БЕЗОПАСНОЕ ХЕШИРОВАНИЕ ПАРОЛЕЙ
-// =====================================================
-
-static string HashPassword(string password)
-{
-    byte[] salt = RandomNumberGenerator.GetBytes(16);
-
-    byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
-        password,
-        salt,
-        210_000,
-        HashAlgorithmName.SHA256,
-        32);
-
-    return
-        $"pbkdf2-sha256$210000$" +
-        $"{Convert.ToBase64String(salt)}$" +
-        $"{Convert.ToBase64String(hash)}";
-}
-
-// =====================================================
-// 13. ПРОВЕРКА ПАРОЛЯ
-// =====================================================
-
-static bool VerifyPassword(
-    string password,
-    string stored)
-{
-    try
-    {
-        var parts = stored.Split('$');
-
-        if (parts.Length != 4 ||
-            parts[0] != "pbkdf2-sha256")
-        {
-            return false;
-        }
-
-        if (!int.TryParse(
-                parts[1],
-                out int iterations) ||
-            iterations < 100_000 ||
-            iterations > 1_000_000)
-        {
-            return false;
-        }
-
-        var salt =
-            Convert.FromBase64String(parts[2]);
-
-        var expected =
-            Convert.FromBase64String(parts[3]);
-
-        if (salt.Length != 16 ||
-            expected.Length != 32)
-        {
-            return false;
-        }
-
-        var actual = Rfc2898DeriveBytes.Pbkdf2(
-            password,
-            salt,
-            iterations,
-            HashAlgorithmName.SHA256,
-            expected.Length);
-
-        return CryptographicOperations.FixedTimeEquals(
-            actual,
-            expected);
-    }
-    catch (FormatException)
-    {
-        return false;
-    }
-}
-
-// =====================================================
-// 14. СОЗДАНИЕ СЕССИИ ПОЛЬЗОВАТЕЛЯ
+// 13. СОЗДАНИЕ СЕССІЇ КОРИСТУВАЧА
 // =====================================================
 
 static async Task SignInUser(
@@ -919,8 +1087,27 @@ static async Task SignInUser(
         new ClaimsPrincipal(identity));
 }
 
+// Створення окремої сесії адміністратора
+static async Task SignInAdmin(HttpContext http, long id, string email)
+{
+    var claims = new[]
+    {
+        new Claim(ClaimTypes.NameIdentifier, id.ToString()),
+        new Claim(ClaimTypes.Email, email),
+        new Claim(ClaimTypes.Role, "Admin")
+    };
+
+    var identity = new ClaimsIdentity(
+        claims,
+        CookieAuthenticationDefaults.AuthenticationScheme);
+
+    await http.SignInAsync(
+        CookieAuthenticationDefaults.AuthenticationScheme,
+        new ClaimsPrincipal(identity));
+}
+
 // =====================================================
-// 15. МОДЕЛИ ДАННЫХ
+// 14. МОДЕЛІ ДАНИХ
 // =====================================================
 
 // Данные регистрации
@@ -928,13 +1115,20 @@ public record RegisterRequest(
     string FirstName,
     string LastName,
     string Email,
-    string Password
+    string Password,
+    string? UserType = "client"
 );
 
 // Данные входа
 public record LoginRequest(
     string Email,
-    string Password
+    string Password,
+    string? UserType = null
+);
+
+// Дані для зміни статусу замовлення
+public record AdminStatusRequest(
+    string Status
 );
 
 // Товар в заказе

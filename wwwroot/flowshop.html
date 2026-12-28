@@ -664,6 +664,84 @@ body.catalog-page .search { display: block; }
     #authButtons.bottom-auth { left: 12px; bottom: 12px; gap: 6px; }
     #authButtons.bottom-auth .btn { padding: 9px 11px; font-size: 13px; }
 }
+
+
+/* Режим адміністратора: сторінка замовлень є основною */
+body.admin-mode .nav,
+body.admin-mode .search,
+body.admin-mode #adminPanelButton,
+body.admin-mode #cartButton {
+    display: none !important;
+}
+body.admin-mode .topbar {
+    justify-content: space-between;
+}
+body.admin-mode .logo {
+    cursor: default;
+}
+
+/* Адміністративна панель */
+.admin-footer-link {
+    margin-top: 14px;
+    font-size: 13px;
+}
+
+.admin-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+}
+
+.admin-order {
+    background: white;
+    border: 1px solid #eee7e1;
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 15px;
+}
+
+.admin-order-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
+    margin: 16px 0;
+}
+
+.admin-order-grid p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.admin-status-field {
+    max-width: 320px;
+    margin-top: 14px;
+}
+
+.admin-status-field select {
+    width: 100%;
+    border: 1px solid #e7ded7;
+    background: white;
+    padding: 11px;
+    border-radius: 10px;
+    color: var(--ink);
+}
+
+.admin-note {
+    background: var(--sage-light);
+    border-radius: 12px;
+    padding: 13px 16px;
+    color: #526b53;
+    margin-bottom: 20px;
+}
+
+@media(max-width:650px) {
+    .admin-order-grid {
+        grid-template-columns: 1fr;
+    }
+}
 </style>
 </head>
 
@@ -717,6 +795,7 @@ body.catalog-page .search { display: block; }
             style="display:none">
 
             <span id="userGreeting" class="muted"></span>
+            <button id="adminPanelButton" class="btn outline" style="display:none" onclick="go('adminPanel')">Панель адміністратора</button>
 
 
 
@@ -740,7 +819,7 @@ body.catalog-page .search { display: block; }
 
         </div>
 <button id="bottomLogout" class="btn outline" onclick="logout()" style="display:none">Вийти</button>
-<button class="cart-button" onclick="go('cart')">♧ Кошик <span class="count" id="cartCount">0</span></button>
+<button id="cartButton" class="cart-button" onclick="go('cart')">♧ Кошик <span class="count" id="cartCount">0</span></button>
 
 <main>
 
@@ -923,6 +1002,20 @@ body.catalog-page .search { display: block; }
         <form id="registerForm" onsubmit="registerUser(event)">
 
             <div class="field">
+                <label>Тип облікового запису *</label>
+                <div style="display:flex; gap:22px; flex-wrap:wrap; margin-top:8px;">
+                    <label style="display:flex; align-items:center; gap:8px; font-weight:normal;">
+                        <input type="radio" name="registerUserType" value="client" checked>
+                        Я клієнт
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; font-weight:normal;">
+                        <input type="radio" name="registerUserType" value="admin">
+                        Я адміністратор
+                    </label>
+                </div>
+            </div>
+
+            <div class="field">
 
                 <label for="registerFirstName">
                     Ім'я *
@@ -1050,6 +1143,20 @@ body.catalog-page .search { display: block; }
         <form id="loginForm" onsubmit="loginUser(event)">
 
             <div class="field">
+                <label>Тип облікового запису *</label>
+                <div style="display:flex; gap:22px; flex-wrap:wrap; margin-top:8px;">
+                    <label style="display:flex; align-items:center; gap:8px; font-weight:normal;">
+                        <input type="radio" name="loginUserType" value="client" checked>
+                        Я клієнт
+                    </label>
+                    <label style="display:flex; align-items:center; gap:8px; font-weight:normal;">
+                        <input type="radio" name="loginUserType" value="admin">
+                        Я адміністратор
+                    </label>
+                </div>
+            </div>
+
+            <div class="field">
 
                 <label for="loginEmail">
                     Електронна пошта *
@@ -1106,6 +1213,50 @@ body.catalog-page .search { display: block; }
 
 </section>
 
+<!-- =====================================================
+     ПАНЕЛЬ АДМІНІСТРАТОРА
+===================================================== -->
+
+<section id="adminPanel" class="page">
+
+    <div class="page-title">
+        <div class="eyebrow">Керування магазином</div>
+        <h1>Панель адміністратора</h1>
+        <p class="muted" id="adminGreeting">Перегляд і керування замовленнями.</p>
+    </div>
+
+    <div class="admin-note">
+        Тут відображаються замовлення покупців. Ви можете змінювати статус кожного замовлення.
+    </div>
+
+    <div class="field" style="max-width:480px;margin:16px 0">
+        <label for="adminOrderSearch">Пошук замовлень за ім'ям та прізвищем</label>
+        <input id="adminOrderSearch" type="search" placeholder="Введіть ім'я та прізвище" oninput="filterAdminOrders()">
+    </div>
+
+    <div class="admin-toolbar">
+        <h2 style="margin:0">Усі замовлення</h2>
+        <button class="btn outline" onclick="loadAdminOrders()">Оновити список</button>
+    </div>
+
+    <div id="adminOrdersContent">
+        <div class="empty"><p>Завантаження замовлень...</p></div>
+    </div>
+
+    <div class="admin-toolbar" style="margin-top:35px">
+        <h2 style="margin:0">Клієнти магазину</h2>
+        <button class="btn outline" onclick="loadAdminCustomers()">Оновити список</button>
+    </div>
+    <div class="field" style="max-width:480px;margin:16px 0">
+        <label for="adminCustomerSearch">Пошук клієнта за ім'ям або прізвищем</label>
+        <input id="adminCustomerSearch" type="search" placeholder="Введіть ім'я або прізвище" oninput="filterAdminCustomers()">
+    </div>
+    <div id="adminCustomersContent">
+        <div class="empty"><p>Завантаження клієнтів...</p></div>
+    </div>
+
+</section>
+
 </main>
 
 <!-- =====================================================
@@ -1126,7 +1277,6 @@ body.catalog-page .search { display: block; }
     <p>Квіти, створені з любов'ю ♡</p>
 
     <small>© 2026 Квітко.</small>
-
 </footer>
 
 <div id="toast" class="toast"></div>
@@ -1145,6 +1295,7 @@ let products = [];
 let orders = [];
 let cart = {};
 let currentUser = null;
+let currentAdmin = null;
 
 const money = n =>
     new Intl.NumberFormat("uk-UA", {
@@ -1213,6 +1364,14 @@ function escapeHtml(value) {
 
 function go(page) {
 
+    if (currentAdmin && page !== "adminPanel") {
+        page = "adminPanel";
+    }
+
+    if (page === "adminPanel" && !currentAdmin) {
+        page = "login";
+    }
+
     document.body.classList.toggle("catalog-page", page === "catalog");
 
     document.body.classList.toggle(
@@ -1252,6 +1411,11 @@ function go(page) {
         loadOrders();
     }
 
+    if (page === "adminPanel") {
+        loadAdminOrders();
+        loadAdminCustomers();
+    }
+
     window.scrollTo({
         top: 0,
         behavior: "smooth"
@@ -1264,32 +1428,29 @@ function go(page) {
 
 function updateAuthUI() {
 
-    const authButtons =
-        document.getElementById("authButtons");
+    const authButtons = document.getElementById("authButtons");
+    const userButtons = document.getElementById("userButtons");
+    const greeting = document.getElementById("userGreeting");
+    const adminPanelButton = document.getElementById("adminPanelButton");
+    const isAuthenticated = Boolean(currentUser || currentAdmin);
 
-    const userButtons =
-        document.getElementById("userButtons");
-
-    const greeting =
-        document.getElementById("userGreeting");
+    document.body.classList.toggle("admin-mode", Boolean(currentAdmin));
 
     document.getElementById("bottomLogout").style.display =
-        currentUser ? "inline-block" : "none";
+        isAuthenticated ? "inline-block" : "none";
 
-    if (currentUser) {
+    authButtons.style.display = isAuthenticated ? "none" : "flex";
+    userButtons.style.display = isAuthenticated ? "flex" : "none";
 
-        authButtons.style.display = "none";
-        userButtons.style.display = "flex";
-
-        greeting.textContent =
-            "Вітаємо, " + currentUser.first_name + "!";
-
+    if (currentAdmin) {
+        greeting.textContent = "Адміністратор: " + currentAdmin.email;
+        adminPanelButton.style.display = "none";
+    } else if (currentUser) {
+        greeting.textContent = "Вітаємо, " + currentUser.first_name + "!";
+        adminPanelButton.style.display = "none";
     } else {
-
-        authButtons.style.display = "flex";
-        userButtons.style.display = "none";
-
         greeting.textContent = "";
+        adminPanelButton.style.display = "none";
     }
 }
 
@@ -1299,30 +1460,33 @@ function updateAuthUI() {
 
 async function checkAuth() {
 
+    currentAdmin = null;
+    currentUser = null;
+
     try {
+        const adminResponse = await fetch("/api/admin/me");
 
-        const response = await fetch("/api/me");
-
-        if (response.ok) {
-
-            currentUser = await response.json();
-
+        if (adminResponse.ok) {
+            currentAdmin = await adminResponse.json();
         } else {
+            const userResponse = await fetch("/api/me");
 
-            currentUser = null;
+            if (userResponse.ok) {
+                currentUser = await userResponse.json();
+            }
         }
 
     } catch (error) {
-
-        console.error(
-            "Помилка перевірки авторизації:",
-            error
-        );
-
+        console.error("Помилка перевірки авторизації:", error);
+        currentAdmin = null;
         currentUser = null;
     }
 
     updateAuthUI();
+
+    if (currentAdmin) {
+        go("adminPanel");
+    }
 }
 
 // =====================================================
@@ -1354,6 +1518,9 @@ async function registerUser(event) {
     const confirm =
         document.getElementById("registerConfirm")
             .value;
+
+    const userType =
+        form.querySelector('input[name="registerUserType"]:checked')?.value || "client";
 
     if (password !== confirm) {
 
@@ -1387,7 +1554,8 @@ async function registerUser(event) {
                 firstName,
                 lastName,
                 email,
-                password
+                password,
+                userType
             })
         });
 
@@ -1405,15 +1573,21 @@ async function registerUser(event) {
             return;
         }
 
-        currentUser = await response.json();
+        const result = await response.json();
+
+        if (result.isAdmin) {
+            currentAdmin = result;
+            currentUser = null;
+        } else {
+            currentUser = result;
+            currentAdmin = null;
+        }
 
         updateAuthUI();
-
         form.reset();
-
         toast("Реєстрація успішна!");
 
-        go("home");
+        go(result.isAdmin ? "adminPanel" : "home");
 
     } catch (error) {
 
@@ -1436,61 +1610,48 @@ async function loginUser(event) {
     event.preventDefault();
 
     const form = event.target;
-
-    const email =
-        document.getElementById("loginEmail")
-            .value.trim();
-
-    const password =
-        document.getElementById("loginPassword")
-            .value;
-
-    const button = form.querySelector(
-        'button[type="submit"]'
-    );
+    const email = document.getElementById("loginEmail").value.trim();
+    const password = document.getElementById("loginPassword").value;
+    const userType = form.querySelector('input[name="loginUserType"]:checked')?.value || "client";
+    const button = form.querySelector('button[type="submit"]');
 
     button.disabled = true;
 
     try {
-
         const response = await fetch("/api/login", {
-
             method: "POST",
-
-            headers: {
-                "Content-Type": "application/json"
-            },
-
-            body: JSON.stringify({
-                email,
-                password
-            })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password, userType })
         });
 
-        if (!response.ok) {
+        const result = await response.json();
 
-            toast("Неправильна пошта або пароль");
+        if (!response.ok) {
+            toast(result.message || "Неправильна пошта або пароль.");
             return;
         }
 
-        currentUser = await response.json();
+        if (result.isAdmin) {
+            currentAdmin = result;
+            currentUser = null;
+            toast("Вхід адміністратора успішний!");
+            form.reset();
+            updateAuthUI();
+            go("adminPanel");
+            return;
+        }
 
-        updateAuthUI();
-
+        currentUser = result;
+        currentAdmin = null;
         form.reset();
-
+        updateAuthUI();
         toast("Вхід успішний!");
-
         go("home");
 
     } catch (error) {
-
-        console.error(error);
-
-        toast("Помилка з'єднання із сервером");
-
+        console.error("Помилка входу:", error);
+        toast("Помилка з'єднання із сервером.");
     } finally {
-
         button.disabled = false;
     }
 }
@@ -1512,6 +1673,7 @@ async function logout() {
         }
 
         currentUser = null;
+        currentAdmin = null;
         orders = [];
         cart = {};
 
@@ -1531,7 +1693,260 @@ async function logout() {
 }
 
 // =====================================================
-// 10. КАРТОЧКА ТОВАРА
+// 10. АДМІНІСТРАТИВНА ЧАСТИНА
+// =====================================================
+
+const adminStatuses = [
+    "Нове",
+    "Підтверджене",
+    "В обробці",
+    "Готове",
+    "Виконане",
+    "Скасоване"
+];
+
+async function loadAdminOrders() {
+
+    const el = document.getElementById("adminOrdersContent");
+
+    if (!currentAdmin) {
+        el.innerHTML = `
+            <div class="empty">
+                <h2>Потрібна авторизація адміністратора</h2>
+                <button class="btn rose" onclick="go('login')">Увійти</button>
+            </div>
+        `;
+        return;
+    }
+
+    el.innerHTML = `<div class="empty"><p>Завантаження замовлень...</p></div>`;
+
+    try {
+        const response = await fetch("/api/admin/orders");
+
+        if (response.status === 401 || response.status === 403) {
+            currentAdmin = null;
+            updateAuthUI();
+            el.innerHTML = `
+                <div class="empty">
+                    <h2>Сесію адміністратора завершено</h2>
+                    <button class="btn rose" onclick="go('login')">Увійти повторно</button>
+                </div>
+            `;
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error("HTTP " + response.status);
+        }
+
+        const data = await response.json();
+
+        if (!Array.isArray(data)) {
+            throw new Error("Неправильний формат відповіді сервера");
+        }
+
+        adminOrdersData = data;
+        filterAdminOrders();
+
+    } catch (error) {
+        console.error("Помилка завантаження замовлень адміністратора:", error);
+        el.innerHTML = `
+            <div class="empty">
+                <div class="emoji">⚠️</div>
+                <h3>Не вдалося завантажити замовлення</h3>
+                <p class="muted">Перевірте з'єднання із сервером і спробуйте ще раз.</p>
+                <button class="btn" onclick="loadAdminOrders()">Спробувати ще раз</button>
+            </div>
+        `;
+    }
+}
+
+let adminOrdersData = [];
+
+function filterAdminOrders() {
+    const input = document.getElementById("adminOrderSearch");
+    const query = (input?.value || "").trim().toLocaleLowerCase("uk-UA");
+    const words = query.split(/\s+/).filter(Boolean);
+
+    const filtered = adminOrdersData.filter(order => {
+        const customerName = String(order.customer_name || "").toLocaleLowerCase("uk-UA");
+        return words.every(word => customerName.includes(word));
+    });
+
+    renderAdminOrders(filtered, words.length > 0);
+}
+
+function renderAdminOrders(data, searchActive = false) {
+
+    const el = document.getElementById("adminOrdersContent");
+
+    if (!data.length) {
+        el.innerHTML = searchActive
+            ? "<div class=\"empty\"><p>За таким ім'ям та прізвищем замовлень не знайдено.</p></div>"
+            : `
+                <div class="empty">
+                    <div class="emoji">🌷</div>
+                    <h2>Замовлень поки немає</h2>
+                    <p class="muted">Нові замовлення покупців з'являтимуться тут.</p>
+                </div>
+            `;
+        return;
+    }
+
+    el.innerHTML = data.map(order => {
+        const id = Number(order.order_id);
+        const date = order.order_date
+            ? new Date(order.order_date).toLocaleString("uk-UA")
+            : "Не вказано";
+        const deliveryDate = order.delivery_datetime
+            ? new Date(order.delivery_datetime).toLocaleString("uk-UA")
+            : "Не вказано";
+        const status = String(order.status || "Нове");
+        const options = adminStatuses.map(item => `
+            <option value="${escapeHtml(item)}" ${item === status ? "selected" : ""}>${escapeHtml(item)}</option>
+        `).join("");
+
+        return `
+            <article class="admin-order">
+                <div class="order-top">
+                    <div>
+                        <b>Замовлення №${id}</b>
+                        <p class="muted" style="margin:6px 0">Створено: ${escapeHtml(date)}</p>
+                    </div>
+                    <span class="status">${escapeHtml(status)}</span>
+                </div>
+
+                <div class="admin-order-grid">
+                    <p><b>Покупець:</b><br>${escapeHtml(order.customer_name || "Не вказано")}</p>
+                    <p><b>Телефон:</b><br>${escapeHtml(order.phone || "Не вказано")}</p>
+                    <p><b>Електронна пошта:</b><br>${escapeHtml(order.email || "Не вказано")}</p>
+                    <p><b>Сума:</b><br>${money(order.total_amount)}</p>
+                    <p><b>Отримання:</b><br>${escapeHtml(order.delivery_method || "Не вказано")}</p>
+                    <p><b>Адреса:</b><br>${escapeHtml(order.delivery_address || "Самовивіз")}</p>
+                    <p><b>Дата отримання:</b><br>${escapeHtml(deliveryDate)}</p>
+                    <p><b>Оплата:</b><br>${escapeHtml(order.payment_method || "Не вказано")}</p>
+                </div>
+
+                <div class="field admin-status-field">
+                    <label for="adminStatus${id}">Змінити статус замовлення</label>
+                    <select id="adminStatus${id}" onchange="updateOrderStatus(${id}, this.value)">
+                        ${options}
+                    </select>
+                </div>
+            </article>
+        `;
+    }).join("");
+}
+
+let adminCustomersData = [];
+
+async function loadAdminCustomers() {
+    const el = document.getElementById("adminCustomersContent");
+
+    if (!currentAdmin) {
+        el.innerHTML = '<div class="empty"><p>Потрібна авторизація адміністратора.</p></div>';
+        return;
+    }
+
+    el.innerHTML = '<div class="empty"><p>Завантаження клієнтів...</p></div>';
+
+    try {
+        const response = await fetch("/api/admin/customers");
+
+        if (response.status === 401 || response.status === 403) {
+            currentAdmin = null;
+            updateAuthUI();
+            el.innerHTML = '<div class="empty"><p>Сесію адміністратора завершено. Увійдіть повторно.</p></div>';
+            return;
+        }
+
+        if (!response.ok) throw new Error("HTTP " + response.status);
+
+        adminCustomersData = await response.json();
+        if (!Array.isArray(adminCustomersData)) throw new Error("Неправильний формат відповіді сервера");
+
+        filterAdminCustomers();
+    } catch (error) {
+        console.error("Помилка завантаження клієнтів:", error);
+        el.innerHTML = '<div class="empty"><p>Не вдалося завантажити список клієнтів.</p><button class="btn" onclick="loadAdminCustomers()">Спробувати ще раз</button></div>';
+    }
+}
+
+function filterAdminCustomers() {
+    const input = document.getElementById("adminCustomerSearch");
+    const query = (input?.value || "").trim().toLocaleLowerCase("uk-UA");
+    const filtered = adminCustomersData.filter(customer => {
+        const fullName = (customer.first_name + " " + customer.last_name).toLocaleLowerCase("uk-UA");
+        return fullName.includes(query);
+    });
+
+    renderAdminCustomers(filtered);
+}
+
+function renderAdminCustomers(customers) {
+    const el = document.getElementById("adminCustomersContent");
+
+    if (!customers.length) {
+        el.innerHTML = '<div class="empty"><p>Клієнтів за таким ім\'ям не знайдено.</p></div>';
+        return;
+    }
+
+    el.innerHTML = customers.map(customer =>
+        '<article class="admin-order"><div class="admin-order-grid">' +
+        '<p><b>Ім\'я та прізвище:</b><br>' + escapeHtml(customer.first_name) + ' ' + escapeHtml(customer.last_name) + '</p>' +
+        '<p><b>Електронна пошта:</b><br>' + escapeHtml(customer.email) + '</p>' +
+        '</div></article>'
+    ).join("");
+}
+
+async function updateOrderStatus(orderId, status) {
+
+    if (!currentAdmin) {
+        toast("Увійдіть як адміністратор");
+        go("login");
+        return;
+    }
+
+    if (!adminStatuses.includes(status)) {
+        toast("Невідомий статус замовлення");
+        return;
+    }
+
+    try {
+        const response = await fetch(`/api/admin/orders/${Number(orderId)}/status`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status })
+        });
+
+        if (response.status === 401 || response.status === 403) {
+            currentAdmin = null;
+            updateAuthUI();
+            toast("Сесію адміністратора завершено. Увійдіть повторно.");
+            go("login");
+            return;
+        }
+
+        if (!response.ok) {
+            const details = await response.text();
+            console.error("Помилка зміни статусу:", response.status, details);
+            throw new Error("Не вдалося змінити статус");
+        }
+
+        toast("Статус замовлення оновлено");
+        await loadAdminOrders();
+
+    } catch (error) {
+        console.error(error);
+        toast("Не вдалося змінити статус замовлення");
+        await loadAdminOrders();
+    }
+}
+
+// =====================================================
+// 11. КАРТОЧКА ТОВАРА
+
 // =====================================================
 
 // Локальні фотографії з папки wwwroot/images.
